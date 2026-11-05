@@ -1,6 +1,11 @@
 """Расчёт оценки с кешированием и чтение интересов клиентов."""
 
 import json
+import math
+
+
+class InvalidInterestData(ValueError):
+    """Хранилище вернуло некорректный список интересов."""
 
 
 def get_score(
@@ -20,8 +25,14 @@ def get_score(
 
     score = store.cache_get(key)
 
-    if score is not None:
-        return float(score)
+    if score is not None and not isinstance(score, bool):
+        try:
+            cached_score = float(score)
+        except ValueError, TypeError, OverflowError:
+            pass
+        else:
+            if math.isfinite(cached_score) and 0 <= cached_score <= 5:
+                return cached_score
 
     score = 0.0
 
@@ -46,7 +57,14 @@ def get_interests(store, cid: int) -> list[str]:
     """Читает JSON интересов по ключу i:<cid>. При отсутствии возвращает []."""
     interests = store.get(f"i:{cid}")
 
-    if not interests:
+    if interests is None:
         return []
-
-    return json.loads(interests)
+    try:
+        result = json.loads(interests)
+    except (ValueError, TypeError, UnicodeDecodeError) as error:
+        raise InvalidInterestData("Некорректные данные интересов.") from error
+    if not isinstance(result, list) or not all(
+        isinstance(item, str) for item in result
+    ):
+        raise InvalidInterestData("Ожидается список строк интересов.")
+    return result

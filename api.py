@@ -57,6 +57,9 @@ ERRORS = {
     NOT_FOUND: ErrorMessage.NOT_FOUND.value,
     INVALID_REQUEST: ErrorMessage.INVALID_REQUEST.value,
     INTERNAL_ERROR: ErrorMessage.INTERNAL_ERROR.value,
+    408: "Request Timeout",
+    413: "Content Too Large",
+    415: "Unsupported Media Type",
 }
 
 
@@ -415,27 +418,67 @@ def handle_clients_interests(
     return client_interests, OK
 
 
+class RequestReadError(ValueError):
+    def __init__(self, code: int):
+        self.code = code
+        super().__init__(ERRORS[code])
+
+
 class MainHTTPHandler(BaseHTTPRequestHandler):
     """Обрабатывает POST-запросы и отправляет ответы в JSON."""
 
     router: dict[str, Callable] = {"method": method_handler}
+    max_body_bytes = 64 * 1024
+    request_timeout = 5.0
+
+    def setup(self):
+        super().setup()
+        self.connection.settimeout(self.request_timeout)
 
     def get_request_id(self, headers: Message[str, str]) -> str:
-        """Берёт ID запроса из заголовка или создаёт новый."""
-        return headers.get("HTTP_X_REQUEST_ID", uuid.uuid4().hex)
+        value = headers.get("X-Request-ID", headers.get("HTTP_X_REQUEST_ID", ""))
+        if re.fullmatch(r"[A-Za-z0-9._-]{1,128}", value):
+            return value
+        return uuid.uuid4().hex
+
+    def read_json_body(self):
+        lengths = self.headers.get_all("Content-Length", [])
+        if (
+            self.headers.get("Transfer-Encoding") is not None
+            or len(lengths) != 1
+            or re.fullmatch(r"[0-9]+", lengths[0]) is None
+        ):
+            raise RequestReadError(BAD_REQUEST)
+        try:
+            length = int(lengths[0])
+        except ValueError as error:
+            raise RequestReadError(BAD_REQUEST) from error
+        if length > self.max_body_bytes:
+            raise RequestReadError(413)
+        if self.headers.get_content_type() != "application/json":
+            raise RequestReadError(415)
+        data = self.rfile.read(length)
+        if len(data) != length:
+            raise RequestReadError(BAD_REQUEST)
+
+        def reject_constant(value):
+            raise ValueError("Non-finite JSON number")
+
+        try:
+            return json.loads(data, parse_constant=reject_constant)
+        except (ValueError, RecursionError) as error:
+            raise RequestReadError(BAD_REQUEST) from error
 
     def do_POST(self) -> None:
-        """Читает JSON, вызывает обработчик и отправляет ответ HTTP."""
         response, code = {}, OK
         context = {"request_id": self.get_request_id(self.headers)}
-        request = None
         try:
-            data_string = self.rfile.read(int(self.headers["Content-Length"]))
-            request = json.loads(data_string)
-        except Exception:
-            code = BAD_REQUEST
-
-        if code == OK:
+            request = self.read_json_body()
+        except RequestReadError as error:
+            code = error.code
+        except TimeoutError:
+            code = 408
+        else:
             path = self.path.strip("/")
             if path in self.router:
                 try:
@@ -444,30 +487,38 @@ class MainHTTPHandler(BaseHTTPRequestHandler):
                         context,
                         self.server.store,
                     )
-                except Exception as e:
-                    logging.exception("Unexpected error: %s" % e)
+                except Exception:
+                    logging.exception("Request handler failed")
                     code = INTERNAL_ERROR
             else:
                 code = NOT_FOUND
 
-        self.send_response(code)
-        self.send_header("Content-Type", "application/json")
-        self.end_headers()
         if code not in ERRORS:
-            r = {"response": response, "code": code}
+            result = {"response": response, "code": code}
         else:
-            r = {"error": response or ERRORS.get(code, "Unknown Error"), "code": code}
+            result = {"error": response or ERRORS[code], "code": code}
+        body = json.dumps(result, allow_nan=False).encode("utf-8")
+        self.close_connection = True
+        try:
+            self.send_response(code)
+            self.send_header("Content-Type", "application/json; charset=utf-8")
+            self.send_header("Content-Length", str(len(body)))
+            self.send_header("X-Request-ID", context["request_id"])
+            self.end_headers()
+            self.wfile.write(body)
+        except BrokenPipeError, ConnectionResetError, TimeoutError:
+            pass
         logging.info(
             "request_id=%s method=%s status=%s",
             context["request_id"],
             self.command,
             code,
         )
-        self.wfile.write(json.dumps(r).encode("utf-8"))
 
 
 if __name__ == "__main__":
     parser = ArgumentParser()
+    parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("-p", "--port", action="store", type=int, default=8080)
     parser.add_argument("-l", "--log", action="store", default=None)
     args = parser.parse_args()
@@ -493,7 +544,7 @@ if __name__ == "__main__":
 
     store = Store(redis_client)
 
-    server = HTTPServer(("localhost", args.port), MainHTTPHandler)
+    server = HTTPServer((args.host, args.port), MainHTTPHandler)
     server.store = store
 
     logging.info("Starting server at %s" % args.port)

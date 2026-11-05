@@ -33,3 +33,4 @@ python_version = "3.14"
 pythonpath = ["."]
 testpaths = ["tests"]
 python_files = ["test_*.py", "test.py"]
+markers = ["integration: tests requiring an isolated Redis instance"]

@@ -1,0 +1,17 @@
+[
+  {
+    "method": "online_score",
+    "response": {
+      "score": 3.0
+    },
+    "code": 200
+  },
+  {
+    "method": "clients_interests",
+    "response": {
+      "1": ["books", "music"],
+      "2": ["sport", "travel"]
+    },
+    "code": 200
+  }
+]

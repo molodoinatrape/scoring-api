@@ -53,7 +53,17 @@ export REDIS_URL=redis://127.0.0.1:56379/0
 
 PowerShell: `$env:REDIS_URL = "redis://127.0.0.1:56379/0"`.
 Не используйте Redis с рабочими данными: seed записывает demo-ключи `i:1` и `i:2`.
-Контейнерный запуск новой версии отдельно не проверен.
+Контейнерный запуск и пример запросов проверены локально.
+
+Можно запустить API вместе с Redis в контейнерах:
+
+```bash
+docker compose --profile api up --build -d
+docker compose exec api python seed_interests.py
+docker compose exec api python demo.py
+```
+
+Порт API публикуется только на `127.0.0.1:8080`.
 
 ## Пример API
 
@@ -73,7 +83,9 @@ PowerShell: `$env:REDIS_URL = "redis://127.0.0.1:56379/0"`.
 Ответ: `{"response": {"score": 3.0}, "code": 200}`.
 Для интересов используйте `method: clients_interests` и `arguments: {"client_ids": [1, 2]}`.
 Неверный JSON возвращает 400, неверный токен - 403, неизвестный метод - 404,
-ошибки полей - 422. Недоступность кеша не мешает скорингу; недоступность хранилища
+ошибки полей - 422. Тело ограничено 64 KiB, чтение клиента - 5 секундами.
+Превышение размера возвращает 413, таймаут тела - 408, другой Content-Type - 415.
+`X-Request-ID` возвращается клиенту; некорректное значение заменяется новым ID. Недоступность кеша не мешает скорингу; недоступность хранилища
 интересов приводит к 500. Отсутствующий ключ интересов возвращает пустой список.
 
 ## Проверки
@@ -91,6 +103,15 @@ uv run black --check api.py scoring.py store.py seed_interests.py demo.py tests
 uv run flake8 api.py scoring.py store.py seed_interests.py demo.py tests
 uv run pytest -q
 ```
+
+Интеграционные тесты работают с настоящим Redis и запускаются отдельно:
+
+```bash
+REDIS_TEST_URL=redis://127.0.0.1:56379/15 uv run pytest -m integration
+```
+
+Без `REDIS_TEST_URL` пропускаются только пять интеграционных теста. Они создают
+уникальные ключи и удаляют только их, не очищая всю базу.
 
 Настройка pytest включает прежний файл `tests/test.py`, поэтому обычная команда
 собирает и pytest-, и unittest-тесты. Сервер Redis для тестов не нужен.
@@ -116,5 +137,5 @@ uv run pytest -q
 
 [Команды, результаты и границы локальной проверки](docs/verification.md).
 
-В этой сессии проверены HTTP-тесты с Mock Redis; запуск с настоящим Redis
-остаётся непроверенным из-за отсутствия Redis и доступного Docker в WSL.
+Локально проверены 253 тест и 34 subtest-проверки, включая настоящий Redis.
+Пример ответов сохранён в [examples/demo-responses.json](examples/demo-responses.json).

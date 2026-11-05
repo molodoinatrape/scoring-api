@@ -6,8 +6,29 @@ import pytest
 from redis.exceptions import ConnectionError as RedisConnectionError
 from redis.exceptions import TimeoutError as RedisTimeoutError
 
-from scoring import get_interests, get_score
+from scoring import InvalidInterestData, get_interests, get_score
 from store import Store
+
+
+@pytest.mark.parametrize("value", ["bad", "nan", "inf", "-inf", "-1", "99", True, {}])
+def test_corrupt_score_cache_is_replaced(value):
+    store = Mock(spec=Store)
+    store.cache_get.return_value = value
+
+    assert get_score(store, "79990000000", "buyer@example.test") == 3.0
+    store.cache_set.assert_called_once()
+    assert store.cache_set.call_args.args[1] == 3.0
+
+
+@pytest.mark.parametrize(
+    "value", ["", "broken", "{}", "null", "true", "[1]", '["ok", null]']
+)
+def test_interests_reject_invalid_storage_data(value):
+    store = Mock(spec=Store)
+    store.get.return_value = value
+
+    with pytest.raises(InvalidInterestData):
+        get_interests(store, 1)
 
 
 @pytest.mark.parametrize(

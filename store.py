@@ -16,13 +16,13 @@ class Store:
     def cache_get(self, key):
         try:
             return self.get(key)
-        except redis.exceptions.ConnectionError, redis.exceptions.TimeoutError:
+        except redis.exceptions.RedisError, UnicodeDecodeError:
             return None
 
     def cache_set(self, key, value, ttl):
         try:
             return self._call_with_retries(self.client.set, key, value, ex=ttl)
-        except redis.exceptions.ConnectionError, redis.exceptions.TimeoutError:
+        except redis.exceptions.RedisError, UnicodeDecodeError:
             return None
 
     def _call_with_retries(self, operation, *args, **kwargs):
