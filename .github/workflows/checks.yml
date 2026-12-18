@@ -21,8 +21,8 @@ jobs:
     env:
       REDIS_TEST_URL: redis://127.0.0.1:6379/15
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-python@v7
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
         with:
           python-version: "3.14"
       - uses: astral-sh/setup-uv@08807647e7069bb48b6ef5acd8ec9567f424441b
@@ -30,3 +30,4 @@ jobs:
           version: "0.11.26"
       - run: uv sync --locked
       - run: make check
+      - run: uv run python -m examples.preview
